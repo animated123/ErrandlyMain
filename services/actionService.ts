@@ -82,7 +82,7 @@ export const actionService = {
   },
 
   /**
-   * WhatsApp Service via WaSender API
+   * WhatsApp Service via Reawap API
    * Calls /api/whatsapp/send on the backend
    */
   sendWhatsApp: async (to: string, message: string) => {

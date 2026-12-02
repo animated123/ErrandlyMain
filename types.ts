@@ -73,6 +73,8 @@ export interface User {
   rejectionRate?: number;
   suspensionExpiresAt?: any;
   isOnline?: boolean;
+  authMedia?: ('firebase' | 'supabase')[] | string;
+  authProvider?: string;
   isVerified?: boolean;
   backend_admin?: boolean;
   verificationCode?: string;

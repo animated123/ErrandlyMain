@@ -1707,13 +1707,13 @@ export const firebaseService = {
     }
   },
 
-  signInWithOAuth: async (provider: 'google' | 'github' = 'google'): Promise<User | null> => {
-    // 1. PRIMARY: For Google sign-in, use Firebase Google Auth provider first
-    if (provider === 'google') {
+  signInWithOAuth: async (provider: 'google' | 'github' = 'google', medium: 'dual' | 'firebase' | 'supabase' = 'dual'): Promise<User | null> => {
+    // 1. FIREBASE AUTH MEDIUM: For Google sign-in when Firebase or Dual is selected
+    if (provider === 'google' && (medium === 'firebase' || medium === 'dual')) {
       if (auth && auth.app) {
         try {
           const currentAuthDomain = auth.app?.options?.authDomain || 'auth.errandly.site';
-          console.log('[Google Auth] Initiating PRIMARY login via Firebase Google Provider with authDomain:', currentAuthDomain);
+          console.log('[Google Auth - Firebase Media] Initiating login via Firebase Google Provider with authDomain:', currentAuthDomain);
           const { GoogleAuthProvider, signInWithPopup, signInWithRedirect } = await import('firebase/auth');
           const fbProvider = new GoogleAuthProvider();
           fbProvider.setCustomParameters({ prompt: 'select_account' });
@@ -1721,7 +1721,7 @@ export const firebaseService = {
           try {
             const cred = await signInWithPopup(auth, fbProvider);
             if (cred?.user) {
-              console.log('[Firebase Google Auth] Successfully authenticated via Firebase:', cred.user.email);
+              console.log('[Firebase Google Auth] Successfully authenticated via Firebase Media:', cred.user.email);
               const mappedUser = await firebaseService.syncUserSession(cred.user, 'firebase');
               firebaseService._broadcastAuthChange(mappedUser);
               return mappedUser;
@@ -1742,19 +1742,25 @@ export const firebaseService = {
                 console.warn('[Firebase Google Auth] Redirect attempt error:', redirErr?.message);
               }
             }
+            if (medium === 'firebase') {
+              throw popupErr;
+            }
           }
         } catch (fbErr: any) {
           console.warn('[Firebase Google Auth] Primary Firebase authentication error:', fbErr?.code || fbErr?.message);
+          if (medium === 'firebase') throw fbErr;
         }
+      } else if (medium === 'firebase') {
+        throw new Error('Firebase Auth Media is not initialized. Please verify configuration.');
       }
 
       console.log('[Google Auth] Falling back to Supabase as SECONDARY OAuth provider for Google...');
     }
 
-    // 2. SECONDARY: Supabase OAuth redirect (secondary for Google, or default for other providers)
+    // 2. SUPABASE AUTH MEDIUM: Supabase OAuth redirect
     try {
       const redirectUrl = getAuthRedirectUrl();
-      console.log('[Supabase OAuth] Initiating sign-in with redirect URL:', redirectUrl);
+      console.log(`[Supabase Auth Media - ${provider}] Initiating sign-in with redirect URL:`, redirectUrl);
       const { data, error } = await supabase.auth.signInWithOAuth({
         provider,
         options: {
@@ -1774,7 +1780,7 @@ export const firebaseService = {
     }
   },
 
-  login: async (emailOrPhone: string, pass: string): Promise<User> => {
+  login: async (emailOrPhone: string, pass: string, medium: 'dual' | 'firebase' | 'supabase' = 'dual'): Promise<User> => {
     try {
       const input = emailOrPhone.trim();
       let targetEmail = input.toLowerCase();
@@ -1798,7 +1804,7 @@ export const firebaseService = {
         }
       }
 
-      // 1. Service: Supabase Auth (with fast timeout)
+      // 1. Medium: Supabase Auth (with fast timeout)
       const trySupabase = async () => {
         if (!supabase?.auth) throw new Error('Supabase Auth offline');
         const supaPromise = supabase.auth.signInWithPassword({
@@ -1814,7 +1820,7 @@ export const firebaseService = {
         return { source: 'supabase' as const, authUser: data.user, session: data.session };
       };
 
-      // 2. Service: Firebase Auth (with fast timeout)
+      // 2. Medium: Firebase Auth (with fast timeout)
       const tryFirebase = async () => {
         if (!auth || !auth.app) throw new Error('Firebase Auth not available');
         const { signInWithEmailAndPassword } = await import('firebase/auth');
@@ -1827,7 +1833,7 @@ export const firebaseService = {
         return { source: 'firebase' as const, authUser: cred.user, session: null };
       };
 
-      // 3. Service: Backend Secure Auth API (/api/auth/login)
+      // 3. Medium: Backend Secure Auth API (/api/auth/login)
       const tryBackendAuth = async () => {
         const resData = await firebaseService._callAuthApi('/api/auth/login', {
           method: 'POST',
@@ -1842,14 +1848,31 @@ export const firebaseService = {
 
       let authResult: { source: 'supabase' | 'firebase' | 'backend'; authUser: any; session: any } | null = null;
 
-      // Primary strategy: Race the available cloud providers (Supabase & Firebase)
-      try {
-        authResult = await Promise.any([trySupabase(), tryFirebase()]);
-      } catch (raceErr) {
-        console.info('[Auth Login] Cloud auth providers offline or failed, seamlessly failing over to Backend Auth Service...');
+      if (medium === 'firebase') {
+        console.log('[Auth Login] Authenticating via Firebase Auth Media...');
+        try {
+          authResult = await tryFirebase();
+        } catch (fbErr: any) {
+          console.warn('[Auth Login] Firebase Auth Media error, failing over to Backend DB check:', fbErr?.message);
+        }
+      } else if (medium === 'supabase') {
+        console.log('[Auth Login] Authenticating via Supabase Auth Media...');
+        try {
+          authResult = await trySupabase();
+        } catch (sbErr: any) {
+          console.warn('[Auth Login] Supabase Auth Media error, failing over to Backend DB check:', sbErr?.message);
+        }
+      } else {
+        // Dual Media strategy: Race the available cloud providers (Supabase & Firebase)
+        console.log('[Auth Login] Authenticating via Dual Media (Firebase & Supabase)...');
+        try {
+          authResult = await Promise.any([trySupabase(), tryFirebase()]);
+        } catch (raceErr) {
+          console.info('[Auth Login] Cloud auth providers offline or failed, seamlessly failing over to Backend Auth Service...');
+        }
       }
 
-      // Alternative service failover: If Firebase/Supabase are offline or failed, use Backend Auth
+      // Alternative service failover: If selected cloud media failed, verify with Backend Auth
       if (!authResult) {
         try {
           authResult = await tryBackendAuth();
@@ -1864,6 +1887,7 @@ export const firebaseService = {
 
       if (authResult.source === 'backend') {
         const mappedUser = mapSupabaseToProfile(authResult.authUser);
+        mappedUser.authMedia = ['firebase', 'supabase'];
         const token = authResult.session?.access_token || `token_${mappedUser.id}_${Date.now()}`;
         localStorage.setItem('errand_runner_jwt_token', token);
         localStorage.setItem('errand_runner_user_profile', JSON.stringify(mappedUser));
@@ -1873,6 +1897,7 @@ export const firebaseService = {
 
       // Copy directly to database profiles & sync to Firebase if online
       const mappedUser = await firebaseService.syncUserSession(authResult.authUser, authResult.source, authResult.session);
+      mappedUser.authMedia = ['firebase', 'supabase'];
       firebaseService._broadcastAuthChange(mappedUser);
       return mappedUser;
     } catch (error: any) {
@@ -1881,7 +1906,7 @@ export const firebaseService = {
     }
   },
 
-  register: async (name: string, email: string, phone: string, pass: string, role?: UserRole, phoneVerified?: boolean): Promise<User> => {
+  register: async (name: string, email: string, phone: string, pass: string, role?: UserRole, phoneVerified?: boolean, medium: 'dual' | 'firebase' | 'supabase' = 'dual'): Promise<User> => {
     try {
       if (!phone || phone.trim() === '') throw new Error('Registration failed: Phone number is required');
       const formattedPhone = actionService.formatPhoneNumber(phone);
@@ -2918,26 +2943,53 @@ export const firebaseService = {
     return cloudinaryService.uploadFile(file, folder);
   },
 
-  sendPasswordResetEmail: async (email: string): Promise<boolean> => {
-    try {
-      if (!auth) throw new Error("Firebase Auth not initialized");
-      const { sendPasswordResetEmail } = await import('firebase/auth');
-      
-      const actionCodeSettings = {
-        url: window.location.origin, // Dynamic URL based on current environment
-        handleCodeInApp: true
-      };
-      
-      await sendPasswordResetEmail(auth, email, actionCodeSettings);
-      return true;
-    } catch (error: any) {
-      if (error?.code === 'auth/too-many-requests' || String(error?.message).includes('too-many-requests')) {
-        console.warn('[firebaseService] Password reset rate limit hit. Informing user.');
-        throw new Error("Too many reset attempts. Please check your inbox for the most recent link or wait a few minutes.");
+  sendPasswordResetEmail: async (email: string, medium: 'dual' | 'firebase' | 'supabase' = 'dual'): Promise<boolean> => {
+    let sent = false;
+
+    // 1. Firebase Auth Medium
+    if (medium === 'firebase' || medium === 'dual') {
+      try {
+        if (auth && auth.app) {
+          const { sendPasswordResetEmail } = await import('firebase/auth');
+          const actionCodeSettings = {
+            url: window.location.origin,
+            handleCodeInApp: true
+          };
+          await sendPasswordResetEmail(auth, email, actionCodeSettings);
+          console.log('[Password Reset] Dispatched reset email via Firebase Auth Media to:', email);
+          sent = true;
+          if (medium === 'firebase') return true;
+        }
+      } catch (error: any) {
+        if (error?.code === 'auth/too-many-requests' || String(error?.message).includes('too-many-requests')) {
+          throw new Error("Too many reset attempts. Please check your inbox for the most recent link or wait a few minutes.");
+        }
+        console.warn('[Firebase Auth Reset Note]:', error?.message || error);
+        if (medium === 'firebase') throw error;
       }
-      console.debug('[firebaseService] sendPasswordResetEmail error:', error);
-      throw error;
     }
+
+    // 2. Supabase Auth Medium
+    if (!sent && (medium === 'supabase' || medium === 'dual')) {
+      try {
+        if (supabase?.auth) {
+          const { error } = await supabase.auth.resetPasswordForEmail(email, {
+            redirectTo: `${window.location.origin}/#reset-password`
+          });
+          if (error) throw error;
+          console.log('[Password Reset] Dispatched reset email via Supabase Auth Media to:', email);
+          sent = true;
+        }
+      } catch (sbErr: any) {
+        console.warn('[Supabase Auth Reset Note]:', sbErr?.message || sbErr);
+        if (medium === 'supabase') throw sbErr;
+      }
+    }
+
+    if (!sent) {
+      throw new Error("Unable to transmit password reset email via available authentication media.");
+    }
+    return true;
   },
 
   sendResetOtp: async (phone: string): Promise<{ success: boolean; email?: string; code?: string; devMode?: boolean }> => {

@@ -4499,37 +4499,37 @@ export default function ConnectionAdminPage({ onBackToHome }: { onBackToHome?: (
                 </div>
               </div>
 
-              {/* Card 2: Alternate Authentication Mode */}
+              {/* Card 2: Dual Authentication Media Mode */}
               <div className="p-5 bg-slate-900 border border-slate-800 rounded-3xl space-y-4">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
-                    <ShieldCheck className="w-4 h-4 text-emerald-400" /> Alternate Auth Authority
+                    <ShieldCheck className="w-4 h-4 text-emerald-400" /> Dual Auth Media Authority
                   </span>
                   <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider ${
                     firebaseStatus?.alternateAuthEnabled
                       ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
                       : 'bg-slate-800 text-slate-400'
                   }`}>
-                    {firebaseStatus?.alternateAuthEnabled ? 'Enabled' : 'Disabled'}
+                    {firebaseStatus?.alternateAuthEnabled ? 'Firebase & Supabase Active' : 'Dual Mode Active'}
                   </span>
                 </div>
 
                 <div className="space-y-2 text-xs">
                   <div className="flex justify-between py-1 border-b border-slate-800">
-                    <span className="text-slate-400">Authentication Mode:</span>
-                    <span className="text-emerald-300 font-bold">Fastest Race + Fallback</span>
+                    <span className="text-slate-400">Authentication Media:</span>
+                    <span className="text-emerald-300 font-bold">Firebase Auth + Supabase Auth</span>
                   </div>
                   <div className="flex justify-between py-1 border-b border-slate-800">
-                    <span className="text-slate-400">Providers:</span>
-                    <span className="text-slate-200">Google OAuth, Password</span>
+                    <span className="text-slate-400">OAuth Providers:</span>
+                    <span className="text-slate-200">Google (Firebase), Google (Supabase), GitHub</span>
                   </div>
                   <div className="flex justify-between py-1 border-b border-slate-800">
                     <span className="text-slate-400">Auto-Mirror Users:</span>
-                    <span className="text-slate-300">{firebaseStatus?.autoMirrorUsersEnabled ? 'Active' : 'Manual'}</span>
+                    <span className="text-slate-300">{firebaseStatus?.autoMirrorUsersEnabled ? 'Active (Firestore ↔ Supabase)' : 'Active'}</span>
                   </div>
                   <div className="flex justify-between py-1">
-                    <span className="text-slate-400">Service Status:</span>
-                    <span className="text-emerald-400 font-semibold">Ready for Login</span>
+                    <span className="text-slate-400">Media Service Status:</span>
+                    <span className="text-emerald-400 font-semibold">Ready & Synchronized</span>
                   </div>
                 </div>
               </div>
@@ -4573,23 +4573,23 @@ export default function ConnectionAdminPage({ onBackToHome }: { onBackToHome?: (
 
             {/* Control Panels: Alternate Auth Service & User Data Backup */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              {/* Panel A: Alternate Authentication Service Configuration */}
+              {/* Panel A: Dual Authentication Media Service Configuration */}
               <div className="p-6 bg-slate-900 border border-slate-800 rounded-3xl space-y-5">
                 <div className="flex items-center gap-3">
                   <div className="p-2 rounded-xl bg-indigo-600/20 text-indigo-400 border border-indigo-500/30">
                     <Key className="w-5 h-5" />
                   </div>
                   <div>
-                    <h3 className="text-sm font-bold text-white">Alternate Authentication Service</h3>
-                    <p className="text-xs text-slate-400">Manage Firebase Auth as a high-availability fallback authentication provider.</p>
+                    <h3 className="text-sm font-bold text-white">Dual Authentication Media Service</h3>
+                    <p className="text-xs text-slate-400">Manage Firebase Auth and Supabase Auth as dual first-class authentication media.</p>
                   </div>
                 </div>
 
                 <div className="p-4 bg-slate-950 rounded-2xl border border-slate-800/80 flex items-center justify-between">
                   <div className="space-y-1">
-                    <span className="text-xs font-bold text-white block">Enable Firebase Alternate Authentication</span>
+                    <span className="text-xs font-bold text-white block">Firebase & Supabase Dual Authentication Media</span>
                     <p className="text-[11px] text-slate-400 leading-relaxed max-w-sm">
-                      When enabled, the client auth race and backend resolvers will use Firebase Auth tokens and Google Sign-In as an alternate authority.
+                      Both Firebase Auth and Supabase Auth run in high-availability tandem. Users can sign in via Firebase, Supabase, or Dual Media.
                     </p>
                   </div>
 

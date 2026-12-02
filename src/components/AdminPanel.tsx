@@ -1681,6 +1681,7 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
                     { id: 'cloudinary', label: 'Cloudinary', desc: 'Image hosting & optimization', icon: <ImageIcon size={20} />, color: 'bg-blue-100 text-blue-600' },
                     { id: 'paystack', label: 'Paystack', desc: 'Financial transactions & STK Push', icon: <CreditCard size={20} />, color: 'bg-emerald-100 text-emerald-600' },
                     { id: 'sms', label: 'SMS Gateway', desc: 'Phone verification & notifications', icon: <MessageSquare size={20} />, color: 'bg-pink-100 text-pink-600' },
+                    { id: 'whatsapp', label: 'WhatsApp (Reawap)', desc: 'WhatsApp notifications via reawap.com', icon: <MessageSquare size={20} />, color: 'bg-emerald-100 text-emerald-600' },
                     { id: 'smtp', label: 'Email Gateway', desc: 'Transactional emails & alerts', icon: <Mail size={20} />, color: 'bg-slate-100 text-slate-600' }
                   ].map(service => (
                     <div key={service.id} className="flex items-center justify-between p-6 bg-muted rounded-[2rem] border border-border transition-all hover:bg-card">
@@ -1712,7 +1713,7 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
                       <div key={key} className="space-y-2">
                         <div className="flex items-center justify-between ml-1">
                           <label className="text-xs font-black text-muted-foreground uppercase tracking-widest">{key.replace(/_/g, ' ')}</label>
-                          {configStatus?.[key.toLowerCase().includes('google') ? 'googleMaps' : key.toLowerCase().includes('gemini') ? 'gemini' : key.toLowerCase().includes('cloudinary') ? 'cloudinary' : key.toLowerCase().includes('paystack') ? 'paystack' : key.toLowerCase().includes('sms') ? 'sms' : 'system']?.isConfigured && (
+                          {configStatus?.[key.toLowerCase().includes('google') ? 'googleMaps' : key.toLowerCase().includes('gemini') ? 'gemini' : key.toLowerCase().includes('cloudinary') ? 'cloudinary' : key.toLowerCase().includes('paystack') ? 'paystack' : key.toLowerCase().includes('reawap') ? 'whatsapp' : key.toLowerCase().includes('sms') || key.toLowerCase().includes('sasa') ? 'sms' : 'system']?.isConfigured && (
                             <span className="text-[10px] font-black text-emerald-600 uppercase">Set in Env</span>
                           )}
                         </div>
@@ -3908,7 +3909,7 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
                           }
                           try {
                             setSmsLoading(true);
-                            setSmsResult('Sending WhatsApp notification via wasenderapi.com...');
+                            setSmsResult('Sending WhatsApp notification via Reawap (reawap.com)...');
                             const res = await fetch(`${API_BASE_URL || ''}/api/whatsapp/send`, {
                               method: 'POST',
                               headers: { 'Content-Type': 'application/json' },

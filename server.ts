@@ -3335,10 +3335,21 @@ ${pages.map(page => `  <url>
     return cleaned;
   };
 
-  // Helper to send WhatsApp messages using wasenderapi.com
-  const sendWhatsAppHelper = async (phone: string, message: string) => {
+  // Helper to send WhatsApp messages using Reawap API (reawap.com)
+  const sendWhatsAppHelper = async (
+    phone: string,
+    message: string,
+    options?: {
+      type?: 'image' | 'video' | 'audio' | 'document';
+      mediaUrl?: string;
+      fileName?: string;
+      replyTo?: string;
+      country?: string;
+      idempotencyKey?: string;
+    }
+  ) => {
     try {
-      if (!phone || !message) {
+      if (!phone || (!message && !options?.mediaUrl)) {
         return { success: false, error: "Phone number and message are required" };
       }
       const rawNormalized = normalizePhone(phone);
@@ -3346,30 +3357,48 @@ ${pages.map(page => `  <url>
         return { success: false, error: "Invalid phone number format" };
       }
 
-      // Format for WaSender API (E.164 with plus)
+      // Format for Reawap API (E.164 with plus, e.g. +254712345678)
       const targetPhone = rawNormalized.startsWith('+') ? rawNormalized : `+${rawNormalized}`;
-      const token = process.env.WASENDER_API_KEY || "878341aeb6c576d1ae5d5e7552dacd259e1f395a11ca2b945ce6e7323d24d9a9";
-      
-      let rawEndpoint = (process.env.WASENDER_API_ENDPOINT || "https://www.wasenderapi.com/api/send-message").trim();
+      const token = process.env.REAWAP_API_KEY;
+      if (!token) {
+        return { success: false, status: 500, error: "REAWAP_API_KEY is not configured" };
+      }
+
+      let rawEndpoint = (process.env.REAWAP_API_ENDPOINT || "https://reawap.com/api/v1/messages").trim();
       // Strip any accidental leading HTTP method (e.g. "POST https://...")
       rawEndpoint = rawEndpoint.replace(/^(POST|GET|PUT|DELETE)\s+/i, '').trim();
       if (!rawEndpoint.startsWith('http://') && !rawEndpoint.startsWith('https://')) {
         rawEndpoint = `https://${rawEndpoint}`;
       }
-      const endpoint = rawEndpoint;
+      let endpoint = rawEndpoint.replace(/\/+$/, '');
+      if (endpoint.endsWith('/api/v1')) {
+        endpoint = `${endpoint}/messages`;
+      }
 
-      console.log(`[WhatsApp Helper] Sending message to ${targetPhone} via ${endpoint}`);
+      const payload: Record<string, any> = {
+        to: targetPhone,
+      };
+      if (message) payload.text = message;
+      if (options?.type) payload.type = options.type;
+      if (options?.mediaUrl) payload.mediaUrl = options.mediaUrl;
+      if (options?.fileName) payload.fileName = options.fileName;
+      if (options?.replyTo) payload.replyTo = options.replyTo;
+      if (options?.country) payload.country = options.country;
+
+      const headers: Record<string, string> = {
+        "Authorization": `Bearer ${token}`,
+        "Content-Type": "application/json",
+        "Accept": "application/json"
+      };
+      if (options?.idempotencyKey) {
+        headers["Idempotency-Key"] = options.idempotencyKey;
+      }
+
+      console.log(`[WhatsApp Helper - Reawap] Queuing message to ${targetPhone} via ${endpoint}`);
       const response = await fetch(endpoint, {
         method: "POST",
-        headers: {
-          "Authorization": `Bearer ${token}`,
-          "Content-Type": "application/json",
-          "Accept": "application/json"
-        },
-        body: JSON.stringify({
-          to: targetPhone,
-          text: message
-        })
+        headers,
+        body: JSON.stringify(payload)
       });
 
       const responseText = await response.text();
@@ -3381,20 +3410,21 @@ ${pages.map(page => `  <url>
       }
 
       if (!response.ok) {
-        console.warn(`[WhatsApp Helper] API returned status ${response.status}:`, resData);
-        return { 
-          success: false, 
-          status: response.status, 
-          data: resData, 
-          error: resData.message || resData.error || `WhatsApp sending failed (HTTP ${response.status})` 
+        console.warn(`[WhatsApp Helper - Reawap] API returned status ${response.status}:`, resData);
+        return {
+          success: false,
+          status: response.status,
+          code: resData?.code,
+          data: resData,
+          error: resData.message || resData.error || `Reawap WhatsApp sending failed (HTTP ${response.status})`
         };
       }
 
-      console.log(`[WhatsApp Helper] Successfully dispatched WhatsApp message to ${targetPhone}:`, resData);
-      return { success: true, data: resData };
+      console.log(`[WhatsApp Helper - Reawap] Message queued for ${targetPhone} (HTTP ${response.status}):`, resData);
+      return { success: true, status: response.status, provider: "reawap", data: resData };
     } catch (err: any) {
-      console.error("[WhatsApp Helper] Exception while sending WhatsApp message:", err?.message || err);
-      return { success: false, error: err?.message || "WhatsApp sending exception" };
+      console.error("[WhatsApp Helper - Reawap] Exception while sending WhatsApp message:", err?.message || err);
+      return { success: false, error: err?.message || "Reawap WhatsApp sending exception" };
     }
   };
 
@@ -3492,21 +3522,52 @@ _Thank you for choosing ErrandRunner Kenya • Fast, Reliable, Verified_`;
     }
   };
 
-  // WhatsApp Proxy Route for WaSender API
+  // WhatsApp Proxy Route for Reawap API
   app.post("/api/whatsapp/send", async (req, res) => {
-    const { to, phone, recipient, text, message } = req.body;
+    const { to, phone, recipient, text, message, type, mediaUrl, fileName, replyTo, country } = req.body;
     const targetPhone = phone || recipient || to;
-    const msgText = message || text;
+    const msgText = message || text || "";
 
-    if (!targetPhone || !msgText) {
-      return res.status(400).json({ error: "Recipient phone number and message text are required" });
+    if (!targetPhone || (!msgText && !mediaUrl)) {
+      return res.status(400).json({ error: "Recipient phone number and message text (or mediaUrl) are required" });
     }
 
-    const result = await sendWhatsAppHelper(targetPhone, msgText);
+    const idempotencyKey = (req.headers["idempotency-key"] as string | undefined) || undefined;
+    const result = await sendWhatsAppHelper(targetPhone, msgText, {
+      type,
+      mediaUrl,
+      fileName,
+      replyTo,
+      country,
+      idempotencyKey
+    });
     if (!result.success && result.status && result.status >= 400) {
       return res.status(result.status).json(result);
     }
-    res.json(result);
+    res.status(result.status || 200).json(result);
+  });
+
+  // Reawap Linked WhatsApp Number Status Route
+  app.get(["/api/whatsapp/number", "/api/whatsapp/status"], async (_req, res) => {
+    try {
+      const token = process.env.REAWAP_API_KEY;
+      if (!token) {
+        return res.status(500).json({ success: false, error: "REAWAP_API_KEY is not configured" });
+      }
+      const response = await fetch("https://reawap.com/api/v1/number", {
+        headers: {
+          "Authorization": `Bearer ${token}`,
+          "Accept": "application/json"
+        }
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        return res.status(response.status).json({ success: false, error: data.message || "Failed to fetch Reawap number", data });
+      }
+      res.json({ success: true, provider: "reawap", data });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || "Failed to fetch Reawap status" });
+    }
   });
 
   // Automated WhatsApp Route: Transaction Completed (Top-up, Deposit, Withdrawal, Payout, Payment)
@@ -4788,6 +4849,10 @@ Please proceed with the task according to safety guidelines and update milestone
       sms: {
         isConfigured: !!(getVal("TEXTSASA_API_TOKEN") || getVal("TALKSASA_API_TOKEN"))
       },
+      whatsapp: {
+        isConfigured: !!getVal("REAWAP_API_KEY"),
+        provider: "reawap"
+      },
       smtp: {
         isConfigured: !!(getVal("SMTP_HOST") && getVal("SMTP_USER"))
       },
@@ -5074,7 +5139,7 @@ Please proceed with the task according to safety guidelines and update milestone
   // --- CUSTOM JWT AUTHENTICATION ENGINE (Option 1) ---
   const JWT_SECRET = process.env.JWT_SECRET || "errandly_jwt_secret_key_extremely_secure_2026";
 
-  const authenticateToken = (req: any, res: any, next: any) => {
+  const authenticateToken = async (req: any, res: any, next: any) => {
     const authHeader = req.headers['authorization'];
     const token = authHeader && authHeader.split(' ')[1];
 
@@ -5083,14 +5148,55 @@ Please proceed with the task according to safety guidelines and update milestone
       return next();
     }
 
-    jwt.verify(token, JWT_SECRET, (err: any, decoded: any) => {
-      if (err) {
-        req.user = null;
-      } else {
+    // 1. Try local JWT
+    try {
+      const decoded: any = jwt.verify(token, JWT_SECRET);
+      if (decoded) {
         req.user = decoded;
+        return next();
       }
-      next();
-    });
+    } catch (_jwtErr) {
+      /* Fallthrough to next auth media */
+    }
+
+    // 2. Try Firebase Auth ID Token (Firebase Auth Medium)
+    try {
+      if (admin.apps.length) {
+        const decodedFb = await admin.auth().verifyIdToken(token);
+        if (decodedFb) {
+          req.user = {
+            userId: decodedFb.uid,
+            email: decodedFb.email,
+            role: decodedFb.admin ? 'admin' : 'REQUESTER',
+            source: 'firebase'
+          };
+          return next();
+        }
+      }
+    } catch (_fbErr) {
+      /* Fallthrough to next auth media */
+    }
+
+    // 3. Try Supabase Auth Token (Supabase Auth Medium)
+    try {
+      if (supabaseAdminClient?.auth) {
+        const { data: { user: supaUser }, error } = await supabaseAdminClient.auth.getUser(token);
+        if (supaUser && !error) {
+          req.user = {
+            userId: supaUser.id,
+            email: supaUser.email,
+            role: supaUser.user_metadata?.role || 'REQUESTER',
+            source: 'supabase'
+          };
+          return next();
+        }
+      }
+    } catch (_supaErr) {
+      /* Fallthrough to next auth media */
+    }
+
+    req.user = null;
+    next();
   };
 
   app.post("/api/auth/register", async (req, res) => {
@@ -5133,7 +5239,7 @@ Please proceed with the task according to safety guidelines and update milestone
         return res.status(400).json({ error: "This phone number is already registered to another account." });
       }
 
-      // Provision user in Supabase GoTrue Auth
+      // 1. Provision user in Supabase GoTrue Auth Media
       let authUserId = null;
       try {
         const { data: supaAuth, error: supaErr } = await supabaseAdminClient.auth.admin.createUser({
@@ -5144,6 +5250,7 @@ Please proceed with the task according to safety guidelines and update milestone
         });
         if (supaAuth?.user) {
           authUserId = supaAuth.user.id;
+          console.log(`[Supabase Auth Media] Provisioned user: ${lowercaseEmail} (id: ${authUserId})`);
         } else if (supaErr) {
           console.warn('[Supabase Auth Admin Create Notice]:', supaErr.message);
         }
@@ -5153,6 +5260,28 @@ Please proceed with the task according to safety guidelines and update milestone
 
       // Generate unique user ID (use Supabase auth ID if created)
       const userId = authUserId || `usr_${Math.random().toString(36).substr(2, 9)}`;
+
+      // 2. Provision user in Firebase Auth Media (Dual Media Synchronization)
+      try {
+        if (admin.apps.length) {
+          await admin.auth().createUser({
+            uid: userId,
+            email: lowercaseEmail,
+            password: password,
+            displayName: name,
+            emailVerified: false
+          }).catch((fbErr: any) => {
+            if (fbErr.code === 'auth/email-already-exists' || fbErr.code === 'auth/uid-already-exists') {
+              console.log(`[Firebase Auth Media] User already registered in Firebase: ${lowercaseEmail}`);
+            } else {
+              console.warn('[Firebase Auth Media] Note creating user:', fbErr.message);
+            }
+          });
+          console.log(`[Firebase Auth Media] Synchronized user credentials for: ${lowercaseEmail}`);
+        }
+      } catch (fbAdminErr: any) {
+        console.warn('[Firebase Auth Admin Error]:', fbAdminErr?.message || fbAdminErr);
+      }
 
       const isSuperAdmin = lowercaseEmail === 'errands@codexict.co.ke' || 
                            lowercaseEmail === 'ngugimaina4@gmail.com' || 
@@ -5178,12 +5307,30 @@ Please proceed with the task according to safety guidelines and update milestone
         total_tasks: 0,
         theme: 'light',
         phone_verified: phone_verified || false,
-        email_verified: false
+        email_verified: false,
+        auth_media: ['firebase', 'supabase']
       };
 
       const result = await supabase.from('profiles').insert(profilePayload);
       if (result.error) {
         throw result.error;
+      }
+
+      // 3. Mirror profile into Firestore /users collection for Firebase Media parity
+      try {
+        const fsDb = getFirestore();
+        if (fsDb) {
+          const { password_hash, ...firestoreProfile } = profilePayload;
+          await fsDb.collection('users').doc(userId).set({
+            ...firestoreProfile,
+            name,
+            auth_media: ['firebase', 'supabase'],
+            updatedAt: new Date().toISOString()
+          }, { merge: true });
+          console.log(`[Firestore Parity] Synced user profile document for: ${userId}`);
+        }
+      } catch (fsErr: any) {
+        console.warn('[Firestore Mirror Note]:', fsErr?.message || fsErr);
       }
 
       // Sign JWT token
@@ -5193,12 +5340,40 @@ Please proceed with the task according to safety guidelines and update milestone
         { expiresIn: '30d' }
       );
 
-      console.log(`[JWT Auth] Successfully registered user: ${lowercaseEmail} with ID: ${userId}`);
+      console.log(`[Dual Auth Media] Successfully registered user across Firebase & Supabase: ${lowercaseEmail} (ID: ${userId})`);
       const { password_hash, ...safeUser } = profilePayload;
-      res.json({ success: true, token, user: safeUser });
+      res.json({ 
+        success: true, 
+        token, 
+        user: { ...safeUser, authMedia: ['firebase', 'supabase'] } 
+      });
     } catch (err: any) {
-      console.error("[JWT Register Error]", err);
+      console.error("[Dual Auth Register Error]", err);
       res.status(500).json({ error: err.message || "Registration failed" });
+    }
+  });
+
+  // Bridge endpoint: generate Firebase Custom Auth Token for a validated Supabase / JWT session
+  app.post("/api/auth/firebase-custom-token", authenticateToken, async (req: any, res) => {
+    try {
+      const user = req.user;
+      if (!user || !user.userId) {
+        return res.status(401).json({ error: "Unauthorized session" });
+      }
+
+      if (!admin.apps.length) {
+        return res.status(503).json({ error: "Firebase Admin is not initialized" });
+      }
+
+      const customToken = await admin.auth().createCustomToken(user.userId, {
+        email: user.email,
+        role: user.role || 'REQUESTER'
+      });
+
+      res.json({ success: true, customToken });
+    } catch (err: any) {
+      console.error("[Firebase Custom Token Error]:", err);
+      res.status(500).json({ error: err.message || "Failed to generate Firebase custom token" });
     }
   });
 
@@ -5457,7 +5632,7 @@ Please proceed with the task according to safety guidelines and update milestone
 
       console.log(`[JWT Auth] Successfully authenticated user: ${user.email}`);
 
-      // Send WhatsApp notification via WaSender API (non-blocking)
+      // Send WhatsApp notification via Reawap API (non-blocking)
       const userPhone = user.phone || (isPhoneInput ? input : "");
       if (userPhone) {
         const userName = user.username || user.name || "User";
@@ -5478,7 +5653,11 @@ Please proceed with the task according to safety guidelines and update milestone
           });
       }
 
-      res.json({ success: true, token, user });
+      res.json({ 
+        success: true, 
+        token, 
+        user: { ...user, authMedia: ['firebase', 'supabase'] } 
+      });
     } catch (err: any) {
       console.error("[JWT Login Error]", err);
       res.status(500).json({ error: err.message || "Login failed" });

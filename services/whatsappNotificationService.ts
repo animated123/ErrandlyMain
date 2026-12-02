@@ -149,13 +149,13 @@ export const normalizeWhatsAppPhone = (phone: string): string => {
 };
 
 /**
- * WhatsApp Notification Service using WaSender API (wasenderapi.com)
+ * WhatsApp Notification Service using Reawap API (reawap.com)
  * Automatically triggers WhatsApp notifications when errands are posted or accepted.
  */
 export const whatsappNotificationService = {
   /**
    * Send a direct WhatsApp message via the backend proxy
-   * The backend uses the WASENDER_API_KEY Bearer Authorization header and WASENDER_API_ENDPOINT from .env
+   * The backend uses the REAWAP_API_KEY Bearer Authorization header and REAWAP_API_ENDPOINT from .env
    */
   sendMessage: async (to: string, message: string): Promise<{ success: boolean; data?: any; error?: string }> => {
     try {
