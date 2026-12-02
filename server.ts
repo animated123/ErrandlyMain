@@ -3853,31 +3853,10 @@ Please proceed with the task according to safety guidelines and update milestone
     // Normalize phone number
     const targetPhone = normalizePhone(phone);
 
-    // RESTRICTION: Prevent registering same number twice using Supabase
-    try {
-      if (supabase) {
-        const { data: existingProfile } = await supabase
-          .from('profiles')
-          .select('id, phone')
-          .eq('phone', targetPhone)
-          .maybeSingle();
-
-        if (existingProfile && userId && existingProfile.id !== userId) {
-          console.warn(`[OTP] REJECTED: Phone ${targetPhone} already registered to user ${existingProfile.id} (Supabase)`);
-          return res.status(400).json({ 
-            error: "PHONE_ALREADY_EXISTS", 
-            message: "This phone number is already registered to another account. Please use a different number or contact support." 
-          });
-        }
-      }
-    } catch (dbErr: any) {
-      console.error("[OTP] Phone uniqueness check failed:", dbErr.message);
-    }
-
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
     const expiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString(); // 30 minutes
 
-    console.log(`[OTP] Generating for ${targetPhone} (UID: ${userId || 'anon'}): ${otp}`);
+    console.log(`[OTP] Generating for ${targetPhone} (UID: ${userId || 'anon'}): [REDACTED]`);
 
     // Always write to in-memory store for instant, reliable fallback
     otpStore.set(targetPhone, { otp, expiresAt: Date.now() + 30 * 60 * 1000 });
@@ -3885,7 +3864,6 @@ Please proceed with the task according to safety guidelines and update milestone
     // Hardened Persistence via Supabase
     try {
       if (supabase) {
-        // Log OTP in history (Primary Truth)
         const { error: dbErr } = await supabase
           .from('otp_codes')
           .insert({
@@ -3903,82 +3881,18 @@ Please proceed with the task according to safety guidelines and update milestone
       console.warn(`[OTP] Supabase Persistence failed, using memory cache:`, dbErr.message);
     }
 
-    const token = process.env.TALKSASA_API_TOKEN || process.env.TEXTSASA_API_TOKEN;
-    let rawEndpoint = (process.env.TALKSASA_API_ENDPOINT || process.env.TEXTSASA_API_ENDPOINT || "https://bulksms.talksasa.com/api/v3/").trim();
-    rawEndpoint = rawEndpoint.replace(/^(POST|GET|PUT|DELETE)\s+/i, '').trim();
-    if (!rawEndpoint.startsWith('http://') && !rawEndpoint.startsWith('https://')) {
-      rawEndpoint = `https://${rawEndpoint}`;
-    }
-    const endpoint = rawEndpoint;
-    let senderId = process.env.TALKSASA_SENDER_ID || process.env.TEXTSASA_SENDER_ID || "TALK-SASA";
-    if (senderId === 'TALKS-SASA' || senderId === 'Errandly' || senderId === 'ErrandRun') {
-      senderId = 'TALK-SASA';
+    // Send OTP via WhatsApp (Reawap API)
+    try {
+      const message = `Your ErrandRunner verification code is: ${otp}. Valid for 30 minutes.`;
+      const waResult = await sendWhatsAppHelper(targetPhone, message);
+      console.log(`[OTP] WhatsApp dispatch result for ${targetPhone}:`, waResult);
+    } catch (waErr: any) {
+      console.error("[OTP] WhatsApp dispatch error:", waErr?.message || waErr);
     }
 
-    let smsSent = false;
-    let smsErrorMessage = "";
-
-    if (token) {
-      try {
-        // Robust endpoint construction to avoid double-appending /sms/send
-        let fullUrl = endpoint;
-        if (!fullUrl.toLowerCase().includes('/sms/send')) {
-          fullUrl = fullUrl.endsWith("/") ? `${fullUrl}sms/send` : `${fullUrl}/sms/send`;
-        }
-        const message = `Your ErrandRunner verification code is: ${otp}. Valid for 10 minutes.`;
-
-        const response = await fetch(fullUrl, {
-          method: "POST",
-          signal: AbortSignal.timeout(6000),
-          headers: {
-            "Authorization": `Bearer ${token}`,
-            "Content-Type": "application/json",
-            "Accept": "application/json"
-          },
-          body: JSON.stringify({
-            recipient: targetPhone,
-            phone: targetPhone,
-            message,
-            sender_id: senderId,
-            type: 'plain' // Required for TalkSasa v3
-          })
-        });
-
-        const text = await response.text();
-        let data: any = {};
-        try {
-          data = text ? JSON.parse(text) : {};
-        } catch {
-          data = { message: text };
-        }
-
-        if (response.ok) {
-          smsSent = true;
-          console.log(`[OTP] SMS sent successfully to ${targetPhone} via ${fullUrl}`);
-        } else {
-          console.error("[OTP] SMS API error:", response.status, data);
-          smsErrorMessage = data?.message || data?.error || `SMS gateway response: ${response.status}`;
-        }
-      } catch (smsErr: any) {
-        console.error("[OTP] SMS fetch error:", smsErr.message);
-        smsErrorMessage = smsErr.message || "Network error communicating with SMS provider";
-      }
-    }
-
-    if (smsSent) {
-      return res.json({ 
-        success: true, 
-        message: "Verification code sent to your phone via SMS.",
-        phoneNumber: targetPhone
-      });
-    }
-
-    // Fallback if SMS provider is not configured, unreachable, or delivery rejected
-    console.warn(`[OTP] SMS gateway fallback for ${targetPhone}. Reason: ${smsErrorMessage || 'No SMS token'}. Code: ${otp}`);
-    return res.json({
-      success: true,
-      message: smsErrorMessage ? `SMS gateway unavailable: ${smsErrorMessage}.` : "Verification code generated.",
-      devMode: true,
+    return res.json({ 
+      success: true, 
+      message: "Verification code sent to your WhatsApp number.",
       phoneNumber: targetPhone
     });
   });
@@ -5228,16 +5142,7 @@ Please proceed with the task according to safety guidelines and update milestone
         return res.status(400).json({ error: "This email is already registered." });
       }
 
-      // Check unique phone number
-      const { data: existingPhone } = await supabase
-        .from('profiles')
-        .select('id')
-        .eq('phone', formattedPhone)
-        .maybeSingle();
-
-      if (existingPhone) {
-        return res.status(400).json({ error: "This phone number is already registered to another account." });
-      }
+      // Double number usage allowed - phone uniqueness check removed
 
       // 1. Provision user in Supabase GoTrue Auth Media
       let authUserId = null;
@@ -5424,16 +5329,7 @@ Please proceed with the task according to safety guidelines and update milestone
         return res.status(400).json({ error: "This email is already registered." });
       }
 
-      // Check unique phone number
-      const { data: existingPhone } = await supabase
-        .from('profiles')
-        .select('id')
-        .eq('phone', formattedPhone)
-        .maybeSingle();
-
-      if (existingPhone) {
-        return res.status(400).json({ error: "This phone number is already registered to another account." });
-      }
+      // Double number usage allowed - phone uniqueness check removed
 
       const hashedPassword = await bcrypt.hash(password, 10);
       const userId = `usr_backend_${Math.random().toString(36).substr(2, 9)}`;
@@ -5758,35 +5654,11 @@ Please proceed with the task according to safety guidelines and update milestone
     }
   });
 
-  // Phone Availability Check
+  // Phone Availability Check (Double number usage allowed)
   app.post("/api/auth/check-phone", async (req, res) => {
-    const { phone, userId } = req.body;
+    const { phone } = req.body;
     if (!phone) return res.status(400).json({ error: "Phone number is required" });
-    
-    const targetPhone = normalizePhone(phone);
-    try {
-      // Check: Supabase
-      if (supabase) {
-        const { data: profile } = await supabase
-          .from('profiles')
-          .select('id')
-          .eq('phone', targetPhone)
-          .maybeSingle();
-        
-        if (profile && profile.id !== userId) {
-          return res.json({ 
-            available: false, 
-            error: "PHONE_ALREADY_EXISTS",
-            message: "This phone number is already registered to another account." 
-          });
-        }
-      }
-
-      return res.json({ available: true });
-    } catch (error: any) {
-      console.error("[Auth] Check phone error:", error);
-      res.status(500).json({ error: "Check failed" });
-    }
+    return res.json({ available: true });
   });
 
   // --- CLEANUP: Removed old Paystack and Payhero legacy routes ---
